@@ -1,7 +1,7 @@
 [Unit]
 Description=LSL Automounter
 DefaultDependencies=no
-After=fs.mount
+After=fs.mount lvm2-monitor.service
 Requires=fs.mount
 OnFailure=emergency.target
 OnFailureJobMode=replace-irreversibly
