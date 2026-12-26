@@ -1,0 +1,83 @@
+set -e
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+#include <argparse>
+
+argparse "$@"
+
+required_commands=(sh bash sleep systemctl sudo pw-play awk nvme install touch tr sync)
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert "${required_commands[@]}"
+else
+    checks "${required_commands[@]}"
+fi
+if [ "$check_only" -eq 1 ]; then
+    exit "$check_failed"
+fi
+
+#include <skip-termux>
+#include <need-root>
+
+#pragma Usage: systemd_is_online
+systemd_is_online()
+{
+    command -v systemctl > /dev/null 2>&1 &&
+        systemctl show --property=Version --value > /dev/null 2>&1
+}
+
+if [ ! -d temp-monitor ]; then
+    colored_println "$RED" "Error: Please run this script at source code directory."
+    exit 1
+fi
+
+if [ -d /opt/temp-monitor ] && [ $force_install -eq 0 ]; then
+    configure_temp_monitor="Y"
+    default_configure_temp_monitor="N"
+else
+    configure_temp_monitor="N"
+    default_configure_temp_monitor="Y"
+fi
+if ask_yesno "Do you want to install Temp Monitor?" "$default_configure_temp_monitor"; then
+    checks_assert install
+    colored_println "$CYAN" "Installing Temp Monitor..."
+    record_exec install -v -d -m 755 /opt/temp-monitor
+    record_exec install -v -m 755 "temp-monitor/"* /opt/temp-monitor/
+    record_exec install -v -d -m 755 /etc/systemd/system
+    record_exec install -v -m 755 temp-monitor-cpu.service /etc/systemd/system/
+    record_exec install -v -m 755 temp-monitor-dsk.service /etc/systemd/system/
+    record_exec install -v -m 755 temp /usr/local/bin/
+    if systemd_is_online; then
+        record_exec systemctl daemon-reload
+    else
+        colored_println "$MAGENTA" "Notice: systemd is offline. daemon-reload is skipped."
+    fi
+    if command -v systemctl > /dev/null 2>&1; then
+        record_exec systemctl enable temp-monitor-cpu
+        record_exec systemctl enable temp-monitor-dsk
+    else
+        colored_println "$YELLOW" "Warning: systemctl not found; the services were not enabled."
+    fi
+    record_exec sync
+    configure_temp_monitor="Y"
+fi
+
+if ask_yesno "Do you want to start Temp Monitor now?" N; then
+    if systemd_is_online; then
+        colored_println "$CYAN" "Starting Temp Monitor..."
+        record_exec systemctl start temp-monitor-cpu
+        record_exec systemctl start temp-monitor-dsk
+
+        if ask_yesno "Do you want to test the Temp Monitor now?" "$test_default"; then
+            checks_assert touch sleep
+            colored_println "$CYAN" "Testing Temp Monitor..."
+            record_exec touch /tmp/.temp-monitor-test.cpu
+            record_exec sleep 5
+            record_exec touch /tmp/.temp-monitor-test.dsk
+        fi
+    else
+        colored_println "$YELLOW" "Warning: systemd is offline; Temp Monitor was not started."
+    fi
+fi

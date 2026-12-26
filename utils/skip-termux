@@ -1,0 +1,11 @@
+#ifndef INC_SKIP_TERMUX
+#define INC_SKIP_TERMUX
+
+#include <colored-output>
+
+if [ -d "/data/data/com.termux" ]; then
+    colored_println "$YELLOW" "SKIP: on Termux."
+    exit 0
+fi
+
+#endif

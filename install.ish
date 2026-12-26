@@ -1,0 +1,82 @@
+set -e
+
+#include <argparse>
+#include <colored-output>
+#include <checks>
+#include <rec-exec>
+
+argparse "$@"
+
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert bash
+else
+    checks bash
+fi
+if [ "$check_failed" -eq 1 ]; then
+    printf '%s\n' "Error: bash is required to run child installers." >&2
+    exit 1
+fi
+
+script_dir=${BASH_SOURCE[0]%/install.sh}
+if [ "$script_dir" = "${BASH_SOURCE[0]}" ]; then
+    script_dir=.
+fi
+separator=/
+installers=("$script_dir"$separator*/install.sh)
+if [ ! -f "${installers[0]}" ]; then
+    printf '%s\n' "Error: No child install.sh scripts found; run make first." >&2
+    exit 1
+fi
+
+check_args=(--check)
+install_args=()
+if [ "$strict_check" -eq 1 ]; then
+    check_args+=(--strict)
+    install_args+=(--strict)
+fi
+if [ "$force_install" -eq 1 ]; then
+    install_args+=(-f)
+fi
+if [ "$strict_root" -eq 1 ]; then
+    install_args+=(--strict-root)
+fi
+if [ "$test_default" = Y ]; then
+    install_args+=(--test)
+fi
+
+#pragma Checking for commands.
+preflight_failed=0
+for installer in "${installers[@]}"; do
+    [ -f "$installer" ] || continue
+    if (cd "${installer%/install.sh}" && record_exec bash ./install.sh "${check_args[@]}"); then
+        :
+    else
+        preflight_failed=1
+    fi
+done
+
+if [ "$check_only" -eq 1 ]; then
+    exit "$preflight_failed"
+fi
+if [ "$strict_check" -eq 1 ] && [ "$preflight_failed" -eq 1 ]; then
+    exit "$preflight_failed"
+fi
+
+if [ "$strict_root" -eq 1 ] && [ "$UID" -ne 0 ]; then
+    colored_println "$RED" "Error: Please run this script as root."
+    exit 1
+fi
+
+#pragma Install
+install_failed=0
+for installer in "${installers[@]}"; do
+    [ -f "$installer" ] || continue
+    colored_println "$MAGENTA" "Running ${installer#"$script_dir"/} ..."
+    if (cd "${installer%/install.sh}" && record_exec bash ./install.sh "${install_args[@]}"); then
+        :
+    else
+        install_failed=1
+    fi
+done
+
+exit "$install_failed"

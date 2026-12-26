@@ -1,0 +1,17 @@
+#ifndef INC_NEED_ROOT
+#define INC_NEED_ROOT
+
+#include <colored-output>
+#include <argparse>
+
+if [ "$UID" -ne 0 ]; then
+    if [ "$strict_root" -eq 1 ]; then
+        colored_println "$RED" "Error: Please run this script as root."
+        exit 1
+    else
+        colored_println "$YELLOW" "SKIP: Running as non-root user."
+        exit 0
+    fi
+fi
+
+#endif

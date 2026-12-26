@@ -1,0 +1,112 @@
+set -e
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+#include <argparse>
+
+argparse "$@"
+
+if command -v grub-mkconfig > /dev/null 2>&1; then
+    grub_mkconfig_command=grub-mkconfig
+elif command -v grub2-mkconfig > /dev/null 2>&1; then
+    grub_mkconfig_command=grub2-mkconfig
+else
+    grub_mkconfig_command=grub-mkconfig
+fi
+
+if command -v update-grub > /dev/null 2>&1; then
+    grub_update_command=update-grub
+else
+    grub_update_command="$grub_mkconfig_command"
+fi
+
+required_commands=(install diff sh tr "$grub_mkconfig_command")
+if [ "$grub_update_command" != "$grub_mkconfig_command" ]; then
+    required_commands+=("$grub_update_command")
+fi
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert "${required_commands[@]}"
+else
+    checks "${required_commands[@]}"
+fi
+if [ "$check_only" -eq 1 ]; then
+    exit "$check_failed"
+fi
+
+#include <skip-termux>
+#include <need-root>
+
+#pragma Usage: ask_yesno_required <prompt> <default>
+ask_yesno_required()
+{
+    local status
+    if ask_yesno "$@"; then
+        return 0
+    else
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            exit "$status"
+        fi
+        return 1
+    fi
+}
+
+#pragma Usage: setup_lsl <force_install> <destination>; sets lsl_configured and lsl_installed
+setup_lsl()
+{
+    local force="$1"
+    local destination="$2"
+    local default_configure_lsl
+
+    lsl_installed="N"
+    if [ -f "$destination" ]; then
+        lsl_configured="Y"
+        if [ "$force" -eq 0 ]; then
+            default_configure_lsl="N"
+        else
+            default_configure_lsl="Y"
+        fi
+    else
+        lsl_configured="N"
+        default_configure_lsl="Y"
+    fi
+    if ask_yesno_required "Do you want to install the GRUB 11_lsl script?" "$default_configure_lsl"; then
+        checks_assert install
+        colored_println "$CYAN" "Installing GRUB 11_lsl..."
+        record_exec install -m 755 11_lsl "$destination"
+        lsl_configured="Y"
+        lsl_installed="Y"
+        printf '%s\n' "Set GRUB_BTRFS_SYSTEMS_DIR in /etc/default/grub before updating GRUB."
+    fi
+}
+
+lsl_path="/etc/grub.d/11_lsl"
+setup_lsl "$force_install" "$lsl_path"
+
+if [ "$lsl_installed" = Y ] && ask_yesno_required "Do you want to update the GRUB configuration?" N; then
+    if [ "$grub_update_command" = update-grub ]; then
+        record_exec "$grub_update_command"
+    else
+        if ! grub_config_path=$(ask_question "Path to generated GRUB configuration" path_abs); then
+            printf '%s\n' "Error: Unable to read the GRUB configuration path." >&2
+            exit 1
+        fi
+        record_exec "$grub_update_command" -o "$grub_config_path"
+    fi
+fi
+
+if ask_yesno_required "Do you want to test the configured features?" "$test_default"; then
+    if [ "$lsl_configured" = Y ]; then
+        checks_assert "$grub_mkconfig_command" sh
+        record_exec sh -n "$lsl_path"
+        if [ ! -x "$lsl_path" ]; then
+            printf '%s\n' "Error: $lsl_path is not executable." >&2
+            exit 1
+        fi
+        colored_println "$CYAN" "Testing GRUB 11_lsl..."
+        "$grub_mkconfig_command" -o /tmp/grub.cfg
+        echo "GRUB configuration saved to /tmp/grub.cfg."
+    fi
+fi

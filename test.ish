@@ -1,0 +1,21 @@
+set -e
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+
+checks ls cp
+
+choice=$(ask_choice "What will you do:" default \
+    "(I)nstall" "(R)emove" "Re(B)oot" "(D)ebug" "(Do)wnload")
+colored_println "$CYAN" "selected: $choice"
+if ask_yesno "Are you sure?" N; then
+    colored_println "$GREEN" "confirmed"
+else
+    colored_println "$YELLOW" "cancelled"
+fi
+path=$(ask_question "Enter a path:" path_abs "/home/user")
+colored_println "$MAGENTA" "path: $path"
+text=$(ask_question "Enter a text:" normal "hello")
+colored_println "$MAGENTA" "text: $text"

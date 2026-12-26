@@ -1,0 +1,83 @@
+#ifndef INC_ARGPARSE
+#define INC_ARGPARSE
+
+argparse_usage()
+{
+    printf 'Usage: %s [options]\n' "$0"
+    printf '  -h, --help     Show this help and exit\n'
+    printf '  -c, --check    Check required commands and exit\n'
+    printf '  -R, --strict-root   Fail if root-required script is run as normal user\n'
+    printf '  -s, --strict   Fail if any required command is missing\n'
+    printf '  -t, --test     Default feature tests to yes\n'
+    printf '  -f             Force installation where supported\n'
+}
+
+argparse()
+{
+    check_only=0
+    strict_check=0
+    strict_root=0
+    force_install=0
+    test_default=N
+
+    while (($#)); do
+        case "$1" in
+            -h|--help)
+                argparse_usage
+                exit 0
+                ;;
+            -c|--check)
+                check_only=1
+                ;;
+            -s|--strict)
+                strict_check=1
+                ;;
+            -R|--strict-root)
+                strict_root=1
+                ;;
+            -f)
+                force_install=1
+                ;;
+            -t|--test)
+                test_default=Y
+                ;;
+            --)
+                shift
+                if (($#)); then
+                    printf 'Error: Unexpected argument: %s\n' "$1" >&2
+                    exit 2
+                fi
+                break
+                ;;
+            -*)
+                if [[ $1 =~ ^-[csfthR]+$ ]]; then
+                    local flags=${1#-}
+                    local index
+                    for ((index = 0; index < ${#flags}; index++)); do
+                        case "${flags:index:1}" in
+                            c) check_only=1 ;;
+                            s) strict_check=1 ;;
+                            R) strict_root=1 ;;
+                            f) force_install=1 ;;
+                            t) test_default=Y ;;
+                            h)
+                                argparse_usage
+                                exit 0
+                                ;;
+                        esac
+                    done
+                else
+                    printf 'Error: Unknown option: %s\n' "$1" >&2
+                    exit 2
+                fi
+                ;;
+            *)
+                printf 'Error: Unexpected argument: %s\n' "$1" >&2
+                exit 2
+                ;;
+        esac
+        shift
+    done
+}
+
+#endif

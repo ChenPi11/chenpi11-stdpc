@@ -1,0 +1,211 @@
+#ifndef INC_ASK
+#define INC_ASK
+
+#include <colored-output>
+
+# pragma Usage: ask_choice <prompt> <default|nodefault> [choice1 choice2 ...]
+ask_choice()
+{
+    local prompt="$1"
+    local mode="$2"
+    shift 2
+
+    local -a choices=("$@")
+    local n=${#choices[@]}
+
+    if (( n == 0 )); then
+        colored_println "$RED" "ask_choice: no choices" >&2
+        return 1
+    fi
+
+    if [[ $mode != default && $mode != nodefault ]]; then
+        colored_println "$RED" 'ask_choice: mode must be "default" or "nodefault"' >&2
+        return 1
+    fi
+
+    local -a long_opts short_opts
+    local i j choice long short pre inner post rest
+
+    for ((i = 0; i < n; i++)); do
+        choice=${choices[i]}
+
+        long=$(printf '%s' "$choice" | tr -d '()')
+        long=${long,,}
+
+        short=""
+        if [[ $choice == *"("*")"* ]]; then
+            rest=${choice#*(}
+            short=${rest%%)*}
+            short=${short,,}
+        fi
+
+        long_opts[i]=$long
+        short_opts[i]=$short
+    done
+
+    for ((i = 0; i < n; i++)); do
+        [[ -z ${short_opts[i]} ]] && continue
+        for ((j = i + 1; j < n; j++)); do
+            if [[ ${short_opts[i]} == "${short_opts[j]}" ]]; then
+                colored_println "$RED" "ask_choice: duplicate short option: ${short_opts[i]}" >&2
+                return 1
+            fi
+        done
+    done
+
+    local input found is_default
+    while true; do
+        colored_print "$BRIGHT_WHITE" "$prompt" >&2
+        colored_print "$BRIGHT_WHITE" " [" >&2
+
+        for ((i = 0; i < n; i++)); do
+            (( i > 0 )) && colored_print "$BRIGHT_WHITE" "/" >&2
+
+            choice=${choices[i]}
+
+            is_default=0
+            if [[ $mode == default && $i -eq 0 ]]; then
+                is_default=1
+            fi
+
+            if (( is_default )); then
+                colored_print "$BRIGHT_CYAN" "$choice" >&2
+            elif [[ $choice == *"("*")"* ]]; then
+                pre=${choice%%(*}
+                rest=${choice#*(}
+                inner=${rest%%)*}
+                post=${rest#*)}
+
+                [[ -n $pre ]] && colored_print "$GREEN" "$pre" >&2
+                colored_print "$CYAN" "($inner)" >&2
+                [[ -n $post ]] && colored_print "$GREEN" "$post" >&2
+            else
+                colored_print "$GREEN" "$choice" >&2
+            fi
+        done
+
+        colored_print "$BRIGHT_WHITE" "] " >&2
+
+        if ! IFS= read -r input; then
+            printf '\n' >&2
+            return 1
+        fi
+        printf '\n' >&2
+
+        input=$(printf '%s' "$input" | tr -d '[:space:]')
+        input=${input,,}
+
+        if [[ -z $input ]]; then
+            if [[ $mode == default ]]; then
+                printf '%s\n' "${long_opts[0]}"
+                return 0
+            else
+                colored_println "$RED" "Please enter a choice." >&2
+                continue
+            fi
+        fi
+
+        found=-1
+        for ((i = 0; i < n; i++)); do
+            if [[ -n ${short_opts[i]} && $input == "${short_opts[i]}" ]]; then
+                found=$i
+                break
+            fi
+            if [[ $input == "${long_opts[i]}" ]]; then
+                found=$i
+                break
+            fi
+        done
+
+        if (( found >= 0 )); then
+            printf '%s\n' "${long_opts[found]}"
+            return 0
+        fi
+
+        colored_println "$RED" "Invalid choice: $input" >&2
+    done
+}
+
+# pragma Usage: ask_yesno "Question" [default: Y|N|X]
+ask_yesno()
+{
+    local prompt="$1"
+    local default="$2"
+    local answer
+
+    case "$default" in
+        [Yy]|[Yy][Ee][Ss])
+            answer=$(ask_choice "$prompt" default "(Y)es" "(N)o") || return 2
+            ;;
+        [Nn]|[Nn][Oo])
+            answer=$(ask_choice "$prompt" default "(N)o" "(Y)es") || return 2
+            ;;
+        *)
+            answer=$(ask_choice "$prompt" nodefault "(Y)es" "(N)o") || return 2
+            ;;
+    esac
+
+    [[ $answer == yes ]]
+}
+
+# pragma Usage: ask_question "Question" <type: normal|normal_optional|path_abs> [default_answer]
+ask_question()
+{
+    local prompt="$1"
+    local type="$2"
+    local default_answer="${3-}"
+    local input
+
+    case "$type" in
+        normal|normal_optional|path_abs) ;;
+        *)
+            colored_println "$RED" 'ask_question: type must be "normal", "normal_optional" or "path_abs"' >&2
+            return 1
+            ;;
+    esac
+
+    while true; do
+        colored_print "$BRIGHT_WHITE" "$prompt" >&2
+        colored_print "$BRIGHT_WHITE" " [" >&2
+        [[ -n $default_answer ]] && colored_print "$MAGENTA" "$default_answer" >&2
+        colored_print "$BRIGHT_WHITE" "] " >&2
+
+        if ! IFS= read -r input; then
+            printf '\n' >&2
+            return 1
+        fi
+        printf '\n' >&2
+
+        input="${input#"${input%%[![:space:]]*}"}"
+        input="${input%"${input##*[![:space:]]}"}"
+
+        if [[ -z $input ]]; then
+            if [[ -n $default_answer ]]; then
+                input=$default_answer
+            elif [[ $type == normal_optional ]]; then
+                printf '\n'
+                return 0
+            else
+                colored_println "$RED" "Please enter a value." >&2
+                continue
+            fi
+        fi
+
+        if [[ $type == path_abs ]]; then
+            case $input in
+                "~")    input=$HOME ;;
+                "~/"*)  input="$HOME/${input#\~/}" ;;
+            esac
+
+            if [[ $input != "/"* ]]; then
+                colored_println "$RED" "Please enter an absolute path (starting with /)." >&2
+                continue
+            fi
+        fi
+
+        printf '%s\n' "$input"
+        return 0
+    done
+}
+
+#endif

@@ -1,0 +1,190 @@
+set -e
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+#include <argparse>
+
+argparse "$@"
+
+required_commands=(bash zsh git mkdir cp rm ln htop oh-my-posh pwsh ls tr)
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert "${required_commands[@]}"
+else
+    checks "${required_commands[@]}"
+fi
+if [ "$check_only" -eq 1 ]; then
+    exit "$check_failed"
+fi
+
+#pragma Usage: ask_yesno_required <prompt> <default>
+ask_yesno_required()
+{
+    local status
+    if ask_yesno "$@"; then
+        return 0
+    else
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            exit "$status"
+        fi
+        return 1
+    fi
+}
+
+#pragma Usage: setup_share <force_install> <home>; sets share_configured
+setup_share()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_share
+
+    if [ -d "$home/.local/share/chenpi11" ] && [ "$force" -eq 0 ]; then
+        share_configured="Y"
+        default_configure_share="N"
+    else
+        share_configured="N"
+        default_configure_share="Y"
+    fi
+    if ask_yesno_required "Do you want to install chenpi11 shell snippets?" "$default_configure_share"; then
+        checks_assert mkdir cp rm
+        colored_println "$CYAN" "Installing chenpi11 shell snippets..."
+        record_exec rm -rvf "$home/.local/share/chenpi11"
+        record_exec mkdir -vp "$home/.local/share/chenpi11"
+        record_exec cp -vr "chenpi11/"* "$home/.local/share/chenpi11"
+        share_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_zshrc <force_install> <home>; sets zshrc_configured
+setup_zshrc()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_zshrc
+
+    if [ -f "$home/.zshrc" ] && [ "$force" -eq 0 ]; then
+        zshrc_configured="Y"
+        default_configure_zshrc="N"
+    else
+        zshrc_configured="N"
+        default_configure_zshrc="Y"
+    fi
+    if ask_yesno_required "Do you want to install ~/.zshrc?" "$default_configure_zshrc"; then
+        checks_assert cp git
+        colored_println "$CYAN" "Installing ~/.zshrc..."
+        record_exec cp -v zshrc "$home/.zshrc"
+        zshrc_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_bashrc <force_install> <home>; sets bashrc_configured
+setup_bashrc()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_bashrc
+
+    if [ -f "$home/.bashrc" ] && [ "$force" -eq 0 ]; then
+        bashrc_configured="Y"
+        default_configure_bashrc="N"
+    else
+        bashrc_configured="N"
+        default_configure_bashrc="Y"
+    fi
+    if ask_yesno_required "Do you want to install ~/.bashrc?" "$default_configure_bashrc"; then
+        checks_assert cp rm ln
+        colored_println "$CYAN" "Installing ~/.bashrc..."
+        record_exec cp -v bashrc "$home/.bashrc"
+        record_exec rm -fv "$home/.bash_profile"
+        record_exec ln -sv "$home/.bashrc" "$home/.bash_profile"
+        bashrc_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_htoprc <force_install> <home>; sets htoprc_configured
+setup_htoprc()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_htoprc
+
+    if [ -f "$home/.config/htop/htoprc" ] && [ "$force" -eq 0 ]; then
+        htoprc_configured="Y"
+        default_configure_htoprc="N"
+    else
+        htoprc_configured="N"
+        default_configure_htoprc="Y"
+    fi
+    if ask_yesno_required "Do you want to install htoprc?" "$default_configure_htoprc"; then
+        checks_assert mkdir cp
+        colored_println "$CYAN" "Installing htoprc..."
+        record_exec mkdir -vp "$home/.config/htop"
+        record_exec cp -v htoprc "$home/.config/htop/htoprc"
+        htoprc_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_powershell <force_install> <home>; sets powershell_configured
+setup_powershell()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_powershell="N"
+
+    powershell_configured="N"
+    if command -v pwsh > /dev/null 2>&1 &&
+       { [ ! -f "$home/.config/powershell/Microsoft.PowerShell_profile.ps1" ] || [ "$force" -ne 0 ]; }; then
+        default_configure_powershell="Y"
+    fi
+    if ask_yesno_required "Do you want to install PowerShel profile?" "$default_configure_powershell"; then
+        if [ -f "$home/.config/powershell/Microsoft.PowerShell_profile.ps1" ] && [ "$force" -eq 0 ]; then
+            powershell_configured="Y"
+        else
+            checks_assert mkdir cp rm ln pwsh
+            colored_println "$CYAN" "Installing PowerShell profile..."
+            record_exec rm -rvf "$home/.config/powershell/Microsoft.PowerShell_profile.ps1"
+            record_exec rm -rvf "$home/.config/powershell/Microsoft.VSCode_profile.ps1"
+            record_exec mkdir -vp "$home/.config/powershell"
+            record_exec pwsh -Command "Install-Module -Name Terminal-Icons -Force -Scope CurrentUser"
+            record_exec cp -v Microsoft.PowerShell_profile.ps1 "$home/.config/powershell/Microsoft.PowerShell_profile.ps1"
+            record_exec ln -sv "$home/.config/powershell/Microsoft.PowerShell_profile.ps1" "$home/.config/powershell/Microsoft.VSCode_profile.ps1"
+            powershell_configured="Y"
+        fi
+    fi
+}
+
+setup_share "$force_install" "$HOME"
+setup_zshrc "$force_install" "$HOME"
+setup_bashrc "$force_install" "$HOME"
+setup_htoprc "$force_install" "$HOME"
+setup_powershell "$force_install" "$HOME"
+
+if ask_yesno_required "Do you want to test the configured features?" "$test_default"; then
+    if [ "$share_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing chenpi11 shell snippets..."
+        checks_assert ls
+        record_exec ls "$HOME/.local/share/chenpi11"
+    fi
+    if [ "$zshrc_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing Zsh..."
+        checks_assert zsh
+        record_exec zsh || true
+    fi
+    if [ "$bashrc_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing Bash..."
+        checks_assert bash
+        record_exec bash || true
+    fi
+    if [ "$htoprc_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing Htop..."
+        checks_assert htop
+        record_exec htop || true
+    fi
+    if [ "$powershell_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing PowerShell..."
+        checks_assert pwsh
+        record_exec pwsh || true
+    fi
+fi

@@ -1,0 +1,301 @@
+set -e
+set -o pipefail
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+#include <argparse>
+
+argparse "$@"
+
+required_commands=(useradd sh sudo doas mkdir cp id getent cut chpasswd chage tr grep runuser rm sync uname install)
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert "${required_commands[@]}"
+else
+    checks "${required_commands[@]}"
+fi
+if [ "$check_only" -eq 1 ]; then
+    exit "$check_failed"
+fi
+
+#include <skip-termux>
+#include <need-root>
+
+#pragma Usage: ask_yesno_required <prompt> <default>
+ask_yesno_required()
+{
+    local status
+    if ask_yesno "$@"; then
+        return 0
+    else
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            exit "$status"
+        fi
+        return 1
+    fi
+}
+
+#pragma Usage: setup_admin; sets admin_configured
+setup_admin()
+{
+    local need_configure_admin root_entry root_password root_uid root_gid
+    local root_gecos root_home root_shell root_groups root_shadow root_last_change
+    local root_min root_max root_warn root_inactive root_expire root_reserved
+    local -a aging_args
+
+    checks_assert id getent cut
+    if id admin > /dev/null 2>&1; then
+        if [ "$(id -u admin)" != 0 ] || [ "$(id -g admin)" != 0 ] ||
+           [ "$(getent passwd admin | cut -d: -f6)" != /home/admin ]; then
+            printf '%s\n' "Error: Existing admin must have UID 0, GID 0 and home /home/admin; no changes made." >&2
+            return 1
+        fi
+        admin_configured="Y"
+        need_configure_admin="N"
+    else
+        admin_configured="N"
+        need_configure_admin="Y"
+    fi
+    if ask_yesno_required "Do you want to configure admin user?" "$need_configure_admin"; then
+        if [ "$need_configure_admin" = N ]; then
+            printf '%s\n' "Error: admin already exists; refusing to replace the account." >&2
+            return 1
+        fi
+        checks_assert useradd chpasswd chage getent id tr grep
+        root_entry=$(getent passwd root)
+        IFS=: read -r root_password root_uid root_gid root_gecos root_home root_shell <<< "${root_entry#*:}"
+        root_shadow=$(getent shadow root)
+        IFS=: read -r root_password root_last_change root_min root_max root_warn root_inactive root_expire root_reserved <<< "${root_shadow#*:}"
+        if [ -n "$root_reserved" ]; then
+            printf '%s\n' "Error: Cannot copy root's shadow policy with the available account tools." >&2
+            return 1
+        fi
+        aging_args=(-d "${root_last_change:--1}" -M "${root_max:--1}" -W "${root_warn:--1}" -I "${root_inactive:--1}" -E "${root_expire:--1}")
+        if [ -n "$root_min" ]; then
+            if ! LC_ALL=C chage --help | grep -q -- '--mindays'; then
+                printf '%s\n' "Error: chage cannot copy root's minimum password age; admin was not created." >&2
+                return 1
+            fi
+            aging_args+=(-m "$root_min")
+        fi
+        root_groups=$(id -Gn root | tr ' ' ',')
+        record_exec useradd -m -d /home/admin -N -g "$root_gid" -G "$root_groups" -o -u "$root_uid" -c "$root_gecos" -s "$root_shell" admin
+        if ! printf 'admin:%s\n' "$root_password" | chpasswd -e; then
+            printf '%s\n' "Error: admin was created, but its password could not be copied; repair the account before rerunning." >&2
+            return 1
+        fi
+        unset root_password root_shadow
+        if ! record_exec chage "${aging_args[@]}" admin; then
+            printf '%s\n' "Error: admin was created, but its password policy could not be copied; repair the account before rerunning." >&2
+            return 1
+        fi
+        printf '%s\n' "Admin password and aging policy were copied once; future root changes are not synchronized."
+        admin_configured="Y"
+    fi
+}
+
+#pragma Usage: resolve_target_users; prompts for space-separated existing usernames
+resolve_target_users()
+{
+    local input candidate valid
+    local -a candidates
+
+    while true; do
+        if ! input=$(ask_question "Users to grant sudo/doas access" normal_optional); then
+            printf '%s\n' "Error: Unable to read user accounts." >&2
+            return 1
+        fi
+        IFS=$' \t\n' read -r -a candidates <<< "$input"
+        valid=Y
+        for candidate in "${candidates[@]}"; do
+            if ! [[ "$candidate" =~ ^[a-zA-Z_][a-zA-Z0-9_.-]*\$?$ ]] ||
+               ! id "$candidate" > /dev/null 2>&1; then
+                colored_println "$YELLOW" "Invalid or nonexistent user account: $candidate" >&2
+                valid=N
+                break
+            fi
+        done
+        if [ "$valid" = Y ]; then
+            printf '%s\n' "${candidates[*]}"
+            return 0
+        fi
+    done
+}
+
+#pragma Usage: setup_sudo <configured_admin>; sets sudo_configured and sudo_target_users
+setup_sudo()
+{
+    local configured_admin="$1"
+    local default_configure_sudoers
+    local -a users
+
+    sudo_target_users=""
+    sudo_users_selected="N"
+    if [ -f /etc/sudoers.d/02_chenpi11 ] &&
+       { { [ "$configured_admin" = Y ] && [ -f /etc/sudoers.d/01_admin_runas ]; } ||
+         { [ "$configured_admin" = N ] && [ ! -f /etc/sudoers.d/01_admin_runas ]; }; }; then
+        sudo_configured="Y"
+        default_configure_sudoers="N"
+    else
+        sudo_configured="N"
+        default_configure_sudoers="Y"
+    fi
+    if ask_yesno_required "Do you want to configure sudoers?" "$default_configure_sudoers"; then
+        if ! sudo_target_users=$(resolve_target_users); then
+            return 1
+        fi
+        sudo_users_selected="Y"
+        if [ -z "$sudo_target_users" ]; then
+            printf '%s\n' "No users selected; leaving sudoers unchanged."
+            return 0
+        fi
+        IFS=' ' read -r -a users <<< "$sudo_target_users"
+        checks_assert sudo sh mkdir rm
+        colored_println "$CYAN" "Configuring sudoers..."
+        mkdir -p /etc/sudoers.d
+        if [ "$configured_admin" = "Y" ]; then
+            printf 'Defaults:%s runas_default=admin\n' "${users[@]}" > /etc/sudoers.d/01_admin_runas
+        elif [ -f /etc/sudoers.d/01_admin_runas ]; then
+            record_exec rm -f /etc/sudoers.d/01_admin_runas
+        fi
+        printf '%s ALL=(ALL) ALL\n' "${users[@]}" > /etc/sudoers.d/02_chenpi11
+        sudo_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_doas <configured_admin> <users_selected> <target_users>; sets doas_configured and doas_target_users
+setup_doas()
+{
+    local configured_admin="$1"
+    local users_selected="$2"
+    local target_users="$3"
+    local -a users
+    local default_configure_doas conf_install_path default_doas_conf
+
+    doas_target_users=""
+    case "$(uname -s)" in
+        FreeBSD|DragonFly)
+            default_doas_conf=/usr/local/etc/doas.conf
+            ;;
+        *)
+            default_doas_conf=/etc/doas.conf
+            ;;
+    esac
+    if [ -f /etc/doas.conf ] && [ ! -f /usr/local/etc/doas.conf ]; then
+        default_doas_conf=/etc/doas.conf
+    elif [ -f /usr/local/etc/doas.conf ] && [ ! -f /etc/doas.conf ]; then
+        default_doas_conf=/usr/local/etc/doas.conf
+    fi
+
+    if [ -f "$default_doas_conf" ]; then
+        doas_configured="Y"
+        default_configure_doas="N"
+    else
+        doas_configured="N"
+        default_configure_doas="Y"
+    fi
+    if ask_yesno_required "Do you want to configure doas?" "$default_configure_doas"; then
+        if [ "$users_selected" = N ]; then
+            if ! target_users=$(resolve_target_users); then
+                return 1
+            fi
+        fi
+        if [ -z "$target_users" ]; then
+            printf '%s\n' "No users selected; leaving doas configuration unchanged."
+            return 0
+        fi
+        IFS=' ' read -r -a users <<< "$target_users"
+        if ! conf_install_path=$(ask_question "Path to doas.conf" path_abs "$default_doas_conf"); then
+            printf '%s\n' "Error: Unable to read the doas configuration path." >&2
+            return 1
+        fi
+        checks_assert doas cp
+        colored_println "$CYAN" "Configuring doas..."
+        if [ "$configured_admin" = Y ]; then
+            {
+                printf 'permit persist %s as admin\n' "${users[@]}"
+                printf '%s\n' 'permit nopass admin as root'
+            } > "$conf_install_path"
+        else
+            printf 'permit persist %s as root\n' "${users[@]}" > "$conf_install_path"
+        fi
+        if [ ! -f /etc/pam.d/doas ] && [ -d /etc/pam.d ]; then
+            if [ ! -f /etc/pam.d/sudo ]; then
+                colored_println "$YELLOW" "Warning: /etc/pam.d/sudo not found, skipping PAM configuration for doas."
+            else
+                record_exec cp -a /etc/pam.d/sudo /etc/pam.d/doas
+            fi
+        fi
+        doas_configured="Y"
+        doas_target_users="$target_users"
+    fi
+}
+
+#pragma Usage: setup_linglong_symlinks <default_prefix>; sets linglong_symlinks_configured
+setup_linglong_symlinks()
+{
+    local default_prefix="$1"
+    local install_prefix
+    local default_install="N"
+
+    linglong_symlinks_configured="N"
+    if [ "$(uname -s)" = Linux ]; then
+        default_install="Y"
+    fi
+    if ask_yesno_required "Do you want to install fix-linglong-symlinks?" "$default_install"; then
+        if ! install_prefix=$(ask_question "Installation PREFIX" path_abs "$default_prefix"); then
+            printf '%s\n' "Error: Unable to read the installation PREFIX." >&2
+            return 1
+        fi
+        checks_assert install
+        colored_println "$CYAN" "Installing fix-linglong-symlinks..."
+        record_exec install -d -m 755 "$install_prefix/bin"
+        record_exec install -m 755 ../fix_linglong_symlinks.py "$install_prefix/bin/fix-linglong-symlinks"
+        linglong_symlinks_configured="Y"
+    fi
+}
+
+checks useradd sh sudo doas mkdir cp id
+setup_admin
+setup_sudo "$admin_configured"
+setup_doas "$admin_configured" "$sudo_users_selected" "$sudo_target_users"
+setup_linglong_symlinks "${PREFIX:-/usr/local}"
+sync
+
+if ask_yesno_required "Do you want to test the configured features?" "$test_default"; then
+    if [ "$admin_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing admin user..."
+        checks_assert id
+        record_exec id admin
+    fi
+    if [ "$sudo_configured" = "Y" ]; then
+        if [ -z "$sudo_target_users" ]; then
+            colored_println "$YELLOW" "Skipping sudo test: no users were selected."
+        else
+            colored_println "$CYAN" "Testing sudo..."
+            checks_assert runuser sudo sh
+            IFS=' ' read -r -a sudo_test_users <<< "$sudo_target_users"
+            for test_user in "${sudo_test_users[@]}"; do
+                record_exec runuser -u "$test_user" -- sudo -H sh -c 'test "$(id -u)" -eq 0 && printf "HOME=%s\n" "$HOME"'
+            done
+        fi
+    fi
+    if [ "$doas_configured" = "Y" ]; then
+        if [ -z "$doas_target_users" ]; then
+            colored_println "$YELLOW" "Skipping doas test: no users were selected."
+        else
+            colored_println "$CYAN" "Testing doas..."
+            checks_assert runuser doas sh
+            IFS=' ' read -r -a doas_test_users <<< "$doas_target_users"
+            for test_user in "${doas_test_users[@]}"; do
+                if [ "$admin_configured" = Y ]; then
+                    record_exec runuser -u "$test_user" -- doas -u admin sh -c 'test "$(id -u)" -eq 0 && printf "HOME=%s\n" "$HOME"'
+                else
+                    record_exec runuser -u "$test_user" -- doas -u root sh -c 'test "$(id -u)" -eq 0 && printf "HOME=%s\n" "$HOME"'
+                fi
+            done
+        fi
+    fi
+fi

@@ -1,8 +1,10 @@
 #!/usr/bin/zsh
 
+# If not running interactively, don't do anything
+[[ $- != *i* ]] && return
+
 # Load all ChenPi11 scripts.
 dir="$HOME/.local/share/chenpi11"
 while IFS= read -r -d '' file; do
     source "$file"
 done < <(find "$dir" -maxdepth 1 \( -name '*.sh' -o -name '*.zsh' \) -print0 | sort -z)
-

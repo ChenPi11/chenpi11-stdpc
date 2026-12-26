@@ -1,0 +1,36 @@
+#ifndef INC_CHECKS
+#define INC_CHECKS
+
+#include <colored-output>
+
+check()
+{
+    if [ -z "$(command -v "$1")" ]; then
+        colored_print "$RED" "$1 "
+        export check_failed=1
+    else
+        colored_print "$GREEN" "$1 "
+    fi
+}
+
+checks()
+{
+    export check_failed=0
+    colored_print "$WHITE" "Checking required commands... "
+    for cmd in "$@"; do
+        check "$cmd"
+    done
+    printf "\n"
+}
+
+checks_assert()
+{
+    export check_failed=0
+    checks "$@"
+    if [ $check_failed -eq 1 ]; then
+        colored_println "$RED" "Error: Please install the above missing commands."
+        exit 1
+    fi
+}
+
+#endif

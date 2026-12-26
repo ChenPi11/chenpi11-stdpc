@@ -1,1 +1,6 @@
 .marscode
+
+# Generated from *.ish by $(CC) -E (see Makefile)
+install.sh
+test.sh
+

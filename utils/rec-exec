@@ -1,0 +1,10 @@
+#ifndef UTILS_REC_EXEC
+#define UTILS_REC_EXEC
+
+record_exec()
+{
+    echo -e "\033[36m$*\033[0m"
+    "$@"
+}
+
+#endif

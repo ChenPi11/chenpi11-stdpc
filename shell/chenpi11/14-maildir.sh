@@ -1,0 +1,5 @@
+#!/bin/bash
+
+if [ -d "$HOME/Maildir" ]; then
+    export MAIL="$HOME/Maildir"
+fi

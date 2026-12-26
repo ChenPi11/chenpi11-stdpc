@@ -1,0 +1,96 @@
+set -e
+
+#include <checks>
+#include <colored-output>
+#include <rec-exec>
+#include <ask>
+#include <argparse>
+
+argparse "$@"
+
+required_commands=(mkdir cp diff tr)
+if [ "$strict_check" -eq 1 ]; then
+    checks_assert "${required_commands[@]}"
+else
+    checks "${required_commands[@]}"
+fi
+if [ "$check_only" -eq 1 ]; then
+    exit "$check_failed"
+fi
+
+#pragma Usage: ask_yesno_required <prompt> <default>
+ask_yesno_required()
+{
+    local status
+    if ask_yesno "$@"; then
+        return 0
+    else
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            exit "$status"
+        fi
+        return 1
+    fi
+}
+
+#pragma Usage: setup_kitty <force_install> <home>; sets kitty_configured
+setup_kitty()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_kitty
+
+    if [ -f "$home/.config/kitty/kitty.conf" ] && [ "$force" -eq 0 ]; then
+        kitty_configured="Y"
+        default_configure_kitty="N"
+    else
+        kitty_configured="N"
+        default_configure_kitty="Y"
+    fi
+    if ask_yesno_required "Do you want to configure kitty?" "$default_configure_kitty"; then
+        checks_assert mkdir cp
+        colored_println "$CYAN" "Configuring kitty..."
+        record_exec mkdir -p "$home/.config/kitty"
+        record_exec cp -fv kitty.conf "$home/.config/kitty/kitty.conf"
+        kitty_configured="Y"
+    fi
+}
+
+#pragma Usage: setup_xfce4_terminal <force_install> <home>; sets xfce4_terminal_configured
+setup_xfce4_terminal()
+{
+    local force="$1"
+    local home="$2"
+    local default_configure_xfce4_terminal
+
+    if [ -f "$home/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml" ] && [ "$force" -eq 0 ]; then
+        xfce4_terminal_configured="Y"
+        default_configure_xfce4_terminal="N"
+    else
+        xfce4_terminal_configured="N"
+        default_configure_xfce4_terminal="Y"
+    fi
+    if ask_yesno_required "Do you want to configure xfce4-terminal?" "$default_configure_xfce4_terminal"; then
+        checks_assert mkdir cp
+        colored_println "$CYAN" "Configuring xfce4-terminal..."
+        record_exec mkdir -p "$home/.config/xfce4/xfconf/xfce-perchannel-xml"
+        record_exec cp -fv xfce4-terminal.xml "$home/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml"
+        xfce4_terminal_configured="Y"
+    fi
+}
+
+setup_kitty "$force_install" "$HOME"
+setup_xfce4_terminal "$force_install" "$HOME"
+
+if ask_yesno_required "Do you want to test the configured features?" "$test_default"; then
+    if [ "$kitty_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing kitty config..."
+        checks_assert diff
+        record_exec diff -q kitty.conf "$HOME/.config/kitty/kitty.conf"
+    fi
+    if [ "$xfce4_terminal_configured" = "Y" ]; then
+        colored_println "$CYAN" "Testing xfce4-terminal config..."
+        checks_assert diff
+        record_exec diff -q xfce4-terminal.xml "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml"
+    fi
+fi
