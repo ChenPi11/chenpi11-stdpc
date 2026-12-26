@@ -252,7 +252,7 @@ setup_linglong_symlinks()
         checks_assert install
         colored_println "$CYAN" "Installing fix-linglong-symlinks..."
         record_exec install -d -m 755 "$install_prefix/bin"
-        record_exec install -m 755 ../fix_linglong_symlinks.py "$install_prefix/bin/fix-linglong-symlinks"
+        record_exec install -m 755 fix_linglong_symlinks.py "$install_prefix/bin/fix-linglong-symlinks"
         linglong_symlinks_configured="Y"
     fi
 }
