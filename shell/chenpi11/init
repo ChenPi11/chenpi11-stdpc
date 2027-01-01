@@ -1,0 +1,26 @@
+#!/bin/bash
+
+if [ -n "${BASH_SOURCE:-}" ]; then
+    _src="${BASH_SOURCE[0]}"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+    # shellcheck disable=SC2296
+    _src="${(%):-%x}"
+else
+    _src="$0"
+fi
+
+SCRIPT_DIR=$(unset CDPATH; cd -- "$(dirname -- "$_src")" >/dev/null 2>&1 && pwd -P)
+unset _src
+
+if [[ $ZSH_VERSION ]]; then
+    spec_glob='*.zsh'
+elif [[ $BASH_VERSION ]]; then
+    spec_glob='*.bash'
+else
+    spec_glob='*.sh'
+fi
+
+while IFS= read -r -d '' file; do
+    # shellcheck source=/dev/null
+    source "$file"
+done < <(find "$SCRIPT_DIR" -maxdepth 1 \( -name '*.sh' -o -name "$spec_glob" \) -print0 | sort -z)
