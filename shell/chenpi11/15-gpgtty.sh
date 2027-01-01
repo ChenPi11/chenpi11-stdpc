@@ -1,6 +1,8 @@
 #!/bin/bash
 
-if [ -z "$GPG_TTY" ]; then
-    GPG_TTY="$(tty)"
+if [[ -t 0 ]]; then
+    GPG_TTY=$(tty)
     export GPG_TTY
 fi
+
+[[ -n $TTY ]] && export GPG_TTY=$TTY
